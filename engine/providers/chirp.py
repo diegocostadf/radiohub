@@ -209,6 +209,200 @@ def json_to_mem(radio, d):
     return m
 
 
+# ------------------------------------------------------------------ CSV import
+# CHIRP's CSV reader is strict: one odd cell and the whole line is dropped,
+# and if every line drops the error is just "No channels found". Lists made
+# by hand, by spreadsheets or by other apps often have power as "High"/"Low",
+# empty tone cells, decimal commas or ";" separators. normalize_csv rewrites
+# the file into the exact shape CHIRP expects and reports what it changed.
+CSV_DEFAULTS = {'Offset': '0.000000', 'rToneFreq': '88.5', 'cToneFreq': '88.5', 'DtcsCode': '023',
+                'DtcsPolarity': 'NN', 'RxDtcsCode': '023', 'CrossMode': 'Tone->Tone', 'Mode': 'FM', 'TStep': '5.00'}
+HEADER_ALIASES = {'canal': 'Location', 'local': 'Location', 'numero': 'Location', 'número': 'Location', 'n': 'Location', 'nº': 'Location',
+                  'nome': 'Name', 'frequencia': 'Frequency', 'frequência': 'Frequency', 'freq': 'Frequency', 'rx': 'Frequency',
+                  'deslocamento': 'Offset', 'desloc': 'Offset', 'subtom': 'rToneFreq', 'tom': 'Tone', 'modo': 'Mode',
+                  'potencia': 'Power', 'potência': 'Power', 'comentario': 'Comment', 'comentário': 'Comment'}
+POWER_WORDS = {'high': ['high', 'hi', 'h', 'alta', 'alto', 'max', 'máx', 'maxima', 'máxima'],
+               'mid': ['mid', 'med', 'medium', 'm', 'media', 'média', 'medio', 'médio'],
+               'low': ['low', 'lo', 'l', 'baixa', 'baixo', 'min', 'mín', 'minima', 'mínima']}
+_WATTS_RE = re.compile(r'^\s*\d+(\.\d+)?\s*w\s*$', re.I)
+
+
+def _w(lv):
+    return chirp_common.dBm_to_watts(float(lv))
+
+
+def _power_cell(value, levels):
+    v = (value or '').strip()
+    fallback = '%.1fW' % (min(_w(lv) for lv in levels) if levels else 5.0)
+    if not v:
+        return fallback, None
+    if _WATTS_RE.match(v):
+        return v, None
+    low = v.lower()
+    for lv in levels:  # the radio's own level names ("High", "Med"...)
+        if str(lv).lower() == low:
+            return '%.1fW' % _w(lv), None
+    if levels:
+        ordered = sorted(levels, key=lambda lv: _w(lv))
+        for kind, words in POWER_WORDS.items():
+            if low in words:
+                lv = ordered[-1] if kind == 'high' else ordered[0] if kind == 'low' else ordered[len(ordered) // 2]
+                return '%.1fW' % _w(lv), None
+    try:
+        return '%.1fW' % float(low.replace(',', '.').rstrip('w ')), None
+    except ValueError:
+        return fallback, 'potência "%s" não reconhecida, usei a mais baixa' % v
+
+
+def normalize_csv(path, levels=None):
+    import csv
+    import tempfile
+    levels = levels or []
+    raw = open(path, 'rb').read()
+    for enc in ('utf-8-sig', 'cp1252', 'latin-1'):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    first = text.splitlines()[0] if text.strip() else ''
+    delim = ';' if first.count(';') > first.count(',') else '\t' if first.count('\t') > first.count(',') else ','
+    rows = list(csv.reader(text.splitlines(), delimiter=delim))
+    if not rows:
+        raise base.ProviderError('O arquivo CSV está vazio.')
+    header = []
+    for h in rows[0]:
+        h0 = h.strip()
+        header.append(HEADER_ALIASES.get(h0.lower(), h0))
+    if 'Frequency' not in header:
+        raise base.ProviderError('O arquivo não tem a coluna "Frequency" (frequência). Use o formato de CSV do CHIRP: exporte um arquivo pelo app para ver o modelo.')
+    if 'Location' not in header:
+        header = ['Location'] + header
+        rows = [rows[0]] + [[str(i)] + r for i, r in enumerate(rows[1:], 1)]
+    fixes = []
+    out_rows = []
+    for ln, r in enumerate(rows[1:], 2):
+        if not any(c.strip() for c in r):
+            continue
+        r = (r + [''] * len(header))[:len(header)]
+        d = dict(zip(header, [c.strip() for c in r]))
+        notes = []
+        for k in ('Frequency', 'Offset', 'rToneFreq', 'cToneFreq', 'TStep'):
+            if d.get(k) and ',' in d[k] and '.' not in d[k]:
+                d[k] = d[k].replace(',', '.')
+        for k, v in CSV_DEFAULTS.items():
+            if k in header and not d.get(k):
+                d[k] = v
+        if 'Duplex' in header and d.get('Duplex', '') not in ('', '+', '-', 'split', 'off'):
+            notes.append('duplex "%s" trocado por vazio' % d['Duplex'])
+            d['Duplex'] = ''
+        if 'Tone' in header and d.get('Tone', '') not in ('', 'Tone', 'TSQL', 'DTCS', 'DTCS-R', 'TSQL-R', 'Cross'):
+            notes.append('tipo de tom "%s" ignorado' % d['Tone'])
+            d['Tone'] = ''
+        for k in ('DtcsCode', 'RxDtcsCode'):
+            if d.get(k, '').isdigit():
+                d[k] = '%03d' % int(d[k])
+        if 'Power' in header:
+            d['Power'], note = _power_cell(d.get('Power'), levels)
+            if note:
+                notes.append(note)
+        if notes:
+            fixes.append('Linha %d (%s): %s' % (ln, d.get('Name') or d.get('Frequency'), '; '.join(notes)))
+        out_rows.append([d.get(h, '') for h in header])
+    fd, tmp = tempfile.mkstemp(suffix='.csv')
+    with os.fdopen(fd, 'w', newline='') as fh:
+        w = csv.writer(fh, lineterminator='\r\n')
+        w.writerow(header)
+        w.writerows(out_rows)
+    return tmp, fixes
+
+
+def load_csv(path):
+    """Opens a normalized CSV. Collects CHIRP's per-line errors and explains
+    them in Portuguese when no channel at all could be read."""
+    class _Grab(logging.Handler):
+        def __init__(self):
+            super().__init__(logging.ERROR)
+            self.lines = []
+
+        def emit(self, rec):
+            self.lines.append(rec.getMessage())
+    grab = _Grab()
+    lg = logging.getLogger('chirp.drivers.generic_csv')
+    lg.addHandler(grab)
+    try:
+        src = generic_csv.CSVRadio(path)
+    except Exception as e:  # noqa: BLE001
+        detail = '; '.join(grab.lines[:5])
+        raise base.ProviderError('Nenhum canal válido no arquivo. ' + (('Primeiros problemas: ' + detail) if detail else str(e)))
+    finally:
+        lg.removeHandler(grab)
+    src.errors = grab.lines
+    return src
+
+
+_PT_ERRORS = [
+    (re.compile(r'Frequency ([\d.]+) is out of supported ranges? (.*)'), lambda m: 'Frequência %s MHz fora das faixas do rádio (%s)' % (m.group(1).rstrip('0').rstrip('.'), m.group(2))),
+    (re.compile(r'Name ?(.*) is too long', re.I), lambda m: 'Nome longo demais para o rádio'),
+    (re.compile(r'Mode (\S+) not supported', re.I), lambda m: 'Modo %s não existe neste rádio' % m.group(1)),
+    (re.compile(r'Tone mode (\S+) not supported', re.I), lambda m: 'Tipo de tom %s não existe neste rádio' % m.group(1)),
+    (re.compile(r'Duplex (\S+) not supported', re.I), lambda m: 'Duplex %s não existe neste rádio' % m.group(1)),
+    (re.compile(r'Line (\d+): \[(\w+)\] (.*)'), lambda m: 'Linha %s, coluna %s: %s' % (m.group(1), m.group(2), m.group(3))),
+]
+
+
+def _pt_error(text):
+    for rx, fn in _PT_ERRORS:
+        m = rx.search(text)
+        if m:
+            return fn(m)
+    return text
+
+
+# ------------------------------------------------------------------ settings helpers
+def _walk_settings(tree, path=''):
+    from chirp import settings as cs
+    groups = tree if isinstance(tree, list) else [tree]
+    for g in groups:
+        if isinstance(g, cs.RadioSetting):
+            yield path, g
+            continue
+        label = g.get_shortname() or g.get_name()
+        sec = (path + ' / ' + label) if path else label
+        for el in g:
+            if isinstance(el, cs.RadioSetting):
+                yield sec, el
+            elif isinstance(el, cs.RadioSettingGroup):
+                for x in _walk_settings(el, sec):
+                    yield x
+
+
+def _setting_json(rs, section):
+    from chirp import settings as cs
+    if len(rs) != 1:
+        return None  # multi-value settings (arrays) stay out of the form
+    v = rs.value
+    doc = rs.__doc__ if rs.__doc__ and rs.__doc__ != rs.get_name() else ''
+    it = {'key': rs.get_name(), 'label': rs.get_shortname() or rs.get_name(), 'section': section, 'help': doc,
+          'readonly': not v.get_mutable()}
+    try:
+        if isinstance(v, cs.RadioSettingValueBoolean):
+            it.update(type='bool', value=bool(v.get_value()))
+        elif isinstance(v, cs.RadioSettingValueList):
+            it.update(type='list', value=str(v.get_value()), options=[str(o) for o in v.get_options()])
+        elif isinstance(v, cs.RadioSettingValueInteger):
+            it.update(type='int', value=int(v.get_value()), min=v.get_min(), max=v.get_max(), step=v.get_step())
+        elif isinstance(v, cs.RadioSettingValueFloat):
+            it.update(type='float', value=float(v.get_value()), min=v.get_min(), max=v.get_max())
+        elif isinstance(v, cs.RadioSettingValueString):
+            it.update(type='string', value=str(v.get_value()).rstrip(), maxlen=v.maxlength)
+        else:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return it
+
+
 # ------------------------------------------------------------------ provider
 class ChirpProvider(base.Provider):
     name = 'chirp'
@@ -326,7 +520,15 @@ class ChirpProvider(base.Provider):
                 pass
 
     def parse_csv(self, path):
-        src = generic_csv.CSVRadio(path)
+        levels = self.radio.get_features().valid_power_levels or []
+        fixed, fixes = normalize_csv(path, levels)
+        try:
+            src = load_csv(fixed)
+        finally:
+            try:
+                os.remove(fixed)
+            except OSError:
+                pass
         srcf = src.get_features()
         lo, hi = self.radio.get_features().memory_bounds
         out, problems = [], []
@@ -341,7 +543,57 @@ class ChirpProvider(base.Provider):
                 out.append(mem_to_json(import_logic.import_mem(self.radio, srcf, sm)))
             except Exception as e:  # noqa: BLE001
                 problems.append({'number': sm.number, 'errors': [str(e)]})
-        return {'memories': out, 'problems': problems}
+        problems = [{'number': None, 'errors': [e]} for e in src.errors] + problems
+        for pr in problems:
+            pr['errors'] = [_pt_error(x) for x in pr['errors']]
+        return {'memories': out, 'problems': problems, 'fixes': fixes}
+
+    # ---------------------------------------------------------- radio settings
+    # The settings each CHIRP driver exposes (beep, squelch, backlight, VOX,
+    # welcome text, keys...) as a flat list the app turns into a form.
+    def get_settings(self):
+        f = self.radio.get_features()
+        if not f.has_settings:
+            return {'supported': False, 'reason': 'O driver deste rádio só programa os canais. As configurações mudam pelo menu do próprio rádio.'}
+        try:
+            tree = self.radio.get_settings()
+        except Exception as e:  # noqa: BLE001
+            LOG.warning('get_settings failed: %s', e)
+            return {'supported': False, 'reason': 'O driver não conseguiu ler as configurações deste rádio (%s).' % e}
+        items = []
+        for sec, rs in _walk_settings(tree):
+            it = _setting_json(rs, sec)
+            if it:
+                items.append(it)
+        return {'supported': True, 'items': items}
+
+    def set_settings(self, changes):
+        from chirp import settings as cs
+        tree = self.radio.get_settings()
+        applied, failed = [], []
+        for _sec, rs in _walk_settings(tree):
+            key = rs.get_name()
+            if key not in changes or len(rs) != 1:
+                continue
+            v = rs.value
+            want = changes[key]
+            try:
+                if not v.get_mutable():
+                    raise ValueError('somente leitura')
+                if isinstance(v, cs.RadioSettingValueBoolean):
+                    v.set_value(bool(want))
+                elif isinstance(v, cs.RadioSettingValueInteger):
+                    v.set_value(int(want))
+                elif isinstance(v, cs.RadioSettingValueFloat):
+                    v.set_value(float(want))
+                else:
+                    v.set_value(str(want))
+                applied.append(key)
+            except Exception as e:  # noqa: BLE001
+                failed.append({'key': key, 'error': str(e)})
+        if applied:
+            self.radio.set_settings(tree)
+        return {'applied': applied, 'failed': failed}
 
     def save(self, path):
         self.radio.save(path)

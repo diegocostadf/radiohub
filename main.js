@@ -143,7 +143,12 @@ function currentAI(over) {
   const provider = (over && over.provider) || s.provider || ai.DEFAULT_PROVIDER;
   return { provider, key: getKey(provider), model: ((s.models || {})[provider]) || '' };
 }
-ipcMain.handle('ai:chat', wrap((_e, { history, text, context }) => { const c = currentAI(); return ai.chat({ ...c, history, text, context }); }));
+ipcMain.handle('ai:chat', wrap(async (_e, { history, text, context }) => {
+  const c = currentAI();
+  const res = await ai.chat({ ...c, history, text, context });
+  if (res.model) { const s = readSettings(); writeSettings({ ...s, models: { ...(s.models || {}), [c.provider]: res.model } }); logLine('IA: modelo trocado para ' + res.model); }
+  return res;
+}));
 ipcMain.handle('ai:test', wrap((_e, provider) => { const c = currentAI({ provider }); return ai.ping(c.provider, c.key, c.model); }));
 ipcMain.handle('ai:models', wrap((_e, provider) => { const c = currentAI({ provider }); return ai.listModels(c.provider, c.key); }));
 

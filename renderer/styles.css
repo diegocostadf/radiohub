@@ -156,3 +156,8 @@ table.wide tr.new td:nth-child(-n+2){background:#13261F} table.wide tr.chg td:nt
 .radio-item{display:flex;align-items:center;gap:12px;padding:10px 16px;background:transparent;border:0;border-bottom:1px solid #1F2430;border-right:1px solid #1F2430;color:var(--txt);font:inherit;cursor:pointer;text-align:left}
 .radio-item:hover{background:#1F2430}
 .radio-item:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.cfg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.cfg-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border-bottom:1px solid #1F2430;border-right:1px solid #1F2430;min-width:0}
+.cfg-item label{flex:1;min-width:0;font-size:13px}
+.cfg-item .input{width:170px;max-width:55%;padding:8px 10px}
+.cfg-item.changed{background:#272112}

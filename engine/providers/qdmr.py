@@ -150,7 +150,13 @@ def run_dmrconf(args, status_fn=None, timeout=900):
         tail.append(buf.strip())
     code = p.wait(timeout=timeout)
     if code != 0:
-        raise base.ProviderError('dmrconf falhou (código %s): %s' % (code, ' | '.join(tail[-6:]) or 'sem detalhes'))
+        clean = [re.sub(r'\x1b\[[0-9;]*m|\[\d+m', '', t).strip() for t in tail]
+        joined = ' | '.join(t for t in clean[-6:] if t)
+        if re.search(r'Possibly interfacing|Cannot (detect|identify)|No matching|not found|timeout', joined, re.I):
+            raise base.ProviderError('O rádio conectado não respondeu como um rádio DMR. Se ele é analógico (como o Quansheng UV-K1, '
+                                     'Baofeng UV-5R ou similares), escolha o modelo dele na lista; o programador DMR só fala com '
+                                     'rádios digitais. Detalhe técnico: ' + joined)
+        raise base.ProviderError('O programador DMR (dmrconf) falhou (código %s): %s' % (code, joined or 'sem detalhes'))
     return '\n'.join(tail)
 
 

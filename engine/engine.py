@@ -155,11 +155,29 @@ def m_set_extras(p):
     return need().set_extras(p.get('extras') or {})
 
 
+def m_get_settings(p):
+    prov = need()
+    if not hasattr(prov, 'get_settings'):
+        return {'supported': False, 'reason': 'Este tipo de rádio ainda não tem configurações editáveis no RadioHub.'}
+    return prov.get_settings()
+
+
+def m_set_settings(p):
+    prov = need()
+    if not hasattr(prov, 'set_settings'):
+        raise base.ProviderError('Este rádio não aceita mudar configurações pelo RadioHub.')
+    return prov.set_settings(p.get('changes') or {})
+
+
 def m_parse_csv(p):
     prov = need()
     if not hasattr(prov, 'parse_csv'):
         # DMR radios: read the analog CHIRP CSV rows as FM channels
-        tmp = chirp_p.generic_csv.CSVRadio(p['path'])
+        fixed, fixes = chirp_p.normalize_csv(p['path'])
+        try:
+            tmp = chirp_p.load_csv(fixed)
+        finally:
+            os.remove(fixed)
         f = tmp.get_features()
         mems = [chirp_p.mem_to_json(tmp.get_memory(n)) for n in range(f.memory_bounds[0], f.memory_bounds[1] + 1)]
         mems = [m for m in mems if not m['empty']]
@@ -167,7 +185,7 @@ def m_parse_csv(p):
             if m['mode'] not in ('FM', 'NFM', 'AM'):
                 m['mode'] = 'FM'
             m['power'] = 'Padrão'
-        return {'memories': mems, 'problems': []}
+        return {'memories': mems, 'problems': [], 'fixes': fixes}
     return prov.parse_csv(p['path'])
 
 

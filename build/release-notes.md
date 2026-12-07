@@ -1,3 +1,10 @@
+## Novidades da 0.4.2
+- **Importar CSV ficou tolerante:** aceita potência escrita como "High", "Low", "Alta" ou "Baixa", células de subtom vazias, vírgula decimal e arquivos separados por ponto e vírgula (Excel). O app mostra o que ajustou e quais linhas ficaram de fora, em vez de "No channels found".
+- **Assistente de IA mais estável:** pedidos menores para caber no limite grátis do Groq, troca automática de modelo quando o escolhido saiu do ar ou estourou o limite, e mensagens claras para chave recusada, limite atingido e Ollama fechado.
+- **Personalizar rádio:** nova tela com as configurações que o driver de cada rádio permite mudar (bipe, squelch, luz, VOX, mensagem ao ligar, estações de FM e outras), com busca. As mudanças vão para o rádio junto com os canais.
+- **Ferramentas para os canais:** ordenar por frequência ou nome, juntar, remover repetidos, mesma potência em todos e bloquear a transmissão em aviação e náutico.
+- Mensagem clara quando um rádio analógico é usado com um modelo DMR escolhido.
+
 ## Novidades da 0.4.1
 - Nova tela **Rádios suportados**: os 526 modelos de 59 marcas, com busca, filtro por marca e por tipo (analógico ou DMR). Clique num modelo para começar a programar.
 

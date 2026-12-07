@@ -28,10 +28,10 @@
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 3400);
   }
-  function modal(title, body, buttons) {
+  function modal(title, body, buttons, opts) {
     return new Promise((resolve) => {
       const m = $('#modal');
-      m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="mt"><h2 id="mt">' + esc(title) + '</h2><div class="muted" style="white-space:pre-line">' + esc(body) + '</div><div class="row" style="justify-content:flex-end">' +
+      m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="mt"><h2 id="mt">' + esc(title) + '</h2><div class="muted" style="white-space:pre-line;max-height:52vh;overflow:auto">' + esc(body) + '</div><div class="row" style="' + (opts && opts.stack ? 'flex-direction:column;align-items:stretch;gap:8px' : 'justify-content:flex-end') + '">' +
         buttons.map((b, i) => '<button type="button" class="btn ' + (b.primary ? 'primary' : b.danger ? 'danger' : '') + '" data-i="' + i + '">' + esc(b.label) + '</button>').join('') + '</div></div>';
       m.hidden = false;
       m.onclick = (e) => { const i = e.target.getAttribute('data-i'); if (i !== null) { m.hidden = true; resolve(buttons[+i].value); } };
@@ -150,7 +150,7 @@
   function render() {
     renderSteps();
     const v = $('#view');
-    ({ connect: vConnect, download: vDownload, channels: vChannels, review: vReview, settings: vSettings, about: vAbout, radios: vRadios })[st.view](v);
+    ({ connect: vConnect, download: vDownload, channels: vChannels, review: vReview, settings: vSettings, about: vAbout, radios: vRadios, custom: vCustom })[st.view](v);
     const ai = $('#ai');
     ai.hidden = st.view !== 'channels';
     if (!ai.hidden) renderAI();
@@ -263,7 +263,7 @@
   async function loadMemories(reset) {
     const mems = await call('get_memories');
     st.working = mems.map((m) => Object.assign({}, m));
-    if (reset) { st.original = mems.map((m) => Object.assign({}, m)); st.errors = {}; st.dmrPending = false; }
+    if (reset) { st.original = mems.map((m) => Object.assign({}, m)); st.errors = {}; st.dmrPending = false; st.cfgPending = 0; st.cfg = null; }
     if (isDmr()) {
       if (reset || !st.extras) { const x = await call('get_extras'); st.extras = JSON.parse(JSON.stringify(x)); st.extrasOrig = JSON.parse(JSON.stringify(x)); }
     } else { st.extras = null; st.extrasOrig = null; st.tab = 'channels'; }
@@ -321,7 +321,7 @@
       '<td><select class="cell w-gl" data-k="group_list" aria-label="Lista de grupos para escuta"' + dis + '>' + (on ? opts(groups, d.group_list || '', gl) : '<option>—</option>') + '</select></td>';
   }
   function updateCounts() {
-    const d = diff(); const n = d.add.length + d.chg.length + d.del.length + extrasChanges().length + (st.dmrPending ? 1 : 0);
+    const d = diff(); const n = d.add.length + d.chg.length + d.del.length + extrasChanges().length + (st.dmrPending ? 1 : 0) + (st.cfgPending ? 1 : 0);
     const b = $('#toReview'); if (b) b.textContent = 'Revisar alterações (' + n + ')';
   }
   function vChannels(v) {
@@ -342,7 +342,7 @@
       return;
     }
     v.innerHTML =
-      '<header class="spread" style="align-items:flex-end"><div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Etapa 3 de 4</span><h1>Canais</h1></div><div class="row"><button type="button" class="btn sm" id="impCsv">Importar CSV</button><button type="button" class="btn sm" id="expCsv">Exportar CSV</button><button type="button" class="btn sm" id="saveImg">' + (dmr ? 'Salvar codeplug' : 'Salvar imagem') + '</button><button type="button" class="btn sm" id="addCh">+ Canal</button></div></header>' + tabs +
+      '<header class="spread" style="align-items:flex-end"><div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Etapa 3 de 4</span><h1>Canais</h1></div><div class="row"><button type="button" class="btn sm" id="impCsv">Importar CSV</button><button type="button" class="btn sm" id="expCsv">Exportar CSV</button><button type="button" class="btn sm" id="saveImg">' + (dmr ? 'Salvar codeplug' : 'Salvar imagem') + '</button><button type="button" class="btn sm" id="tools">Ferramentas</button><button type="button" class="btn sm" id="custom">Personalizar rádio</button><button type="button" class="btn sm" id="addCh">+ Canal</button></div></header>' + tabs +
       '<div class="chips" role="group" aria-label="Filtrar por grupo">' + ['Todos'].concat(Object.keys(groups).sort()).map((g) => '<button type="button" class="chip ' + (st.filter === g ? 'on' : '') + '" data-filter="' + esc(g) + '">' + esc(g) + ' · ' + (g === 'Todos' ? total : groups[g]) + '</button>').join('') + '</div>' +
       '<div class="tablebox"><table' + (dmr ? ' class="wide"' : '') + '><thead><tr><th>Nº</th><th>Nome</th><th>Frequência</th><th>Desloc.</th><th>Valor</th><th>Tom</th><th>Subtom</th><th>Modo</th><th>Potência</th>' + (dmr ? '<th title="Color code">CC</th><th title="Time slot">TS</th><th>Contato TX</th><th>Lista RX</th>' : '') + '<th><span class="sr">Ações</span></th></tr></thead><tbody>' +
       rows.map(({ i }) => rowHtml(i)).join('') + '</tbody></table>' + (rows.length ? '' : '<div class="muted" style="padding:20px">Nenhum canal neste grupo. Use "+ Canal" ou peça ao assistente.</div>') + '</div>' +
@@ -353,6 +353,7 @@
     const tb = v.querySelector('tbody');
     tb.addEventListener('change', onCellChange);
     tb.addEventListener('click', (e) => { const i = e.target.getAttribute('data-del'); if (i !== null) { const m = st.working[+i]; st.working[+i] = { number: m.number, empty: true }; delete st.errors[m.number]; e.target.closest('tr').remove(); updateCounts(); } });
+    $('#tools').onclick = channelTools; $('#custom').onclick = () => go('custom');
     $('#addCh').onclick = addChannel; $('#impCsv').onclick = importCsv; $('#expCsv').onclick = exportCsv; $('#saveImg').onclick = saveImage;
   }
   function onTab(e) { const t = e.target.closest('[data-tab]'); if (t) { st.tab = t.getAttribute('data-tab'); render(); } }
@@ -463,7 +464,11 @@
     const path = await rh.openFile('csv'); if (!path) return;
     try {
       const r = await call('parse_csv', { path });
-      const choice = await modal('Importar ' + r.memories.length + ' canais', (r.problems.length ? r.problems.length + ' linhas foram ignoradas (fora da faixa ou incompatíveis).\n\n' : '') + 'Substituir a lista inteira pelo arquivo, ou só gravar por cima das posições que o arquivo traz?', [{ label: 'Cancelar', value: null }, { label: 'Mesclar', value: 'merge' }, { label: 'Substituir tudo', value: 'replace', primary: true }]);
+      const det = [];
+      if ((r.fixes || []).length) det.push('Ajustei ' + r.fixes.length + ' ' + (r.fixes.length === 1 ? 'linha' : 'linhas') + ' para o formato do rádio:\n' + r.fixes.slice(0, 5).map((x) => '• ' + x).join('\n') + (r.fixes.length > 5 ? '\n• e mais ' + (r.fixes.length - 5) : ''));
+      if (r.problems.length) det.push(r.problems.length + ' ' + (r.problems.length === 1 ? 'linha ficou' : 'linhas ficaram') + ' de fora:\n' + r.problems.slice(0, 5).map((x) => '• ' + (x.number ? 'Canal ' + x.number + ': ' : '') + x.errors.join('; ')).join('\n'));
+      if (!r.memories.length) return modal('Nenhum canal para importar', det.join('\n\n') || 'O arquivo não tem canais válidos para este rádio.', [{ label: 'OK', primary: true }]);
+      const choice = await modal('Importar ' + r.memories.length + ' canais', (det.length ? det.join('\n\n') + '\n\n' : '') + 'Substituir a lista inteira pelo arquivo, ou só gravar por cima das posições que o arquivo traz?', [{ label: 'Cancelar', value: null }, { label: 'Mesclar', value: 'merge' }, { label: 'Substituir tudo', value: 'replace', primary: true }]);
       if (!choice) return;
       if (choice === 'replace') st.working = st.working.map((m) => ({ number: m.number, empty: true }));
       r.memories.forEach((m) => { const i = idxOf(m.number); if (i >= 0) st.working[i] = m; });
@@ -592,6 +597,7 @@
     const pct = p && p.max ? Math.round(100 * p.cur / p.max) : 0;
     const item = (sym, color, m) => '<div class="spread" style="padding:10px 16px;border-bottom:1px solid var(--line)"><span class="row"><span style="color:' + color + ';font-weight:700;width:18px">' + sym + '</span><span class="mono muted">' + String(m.number).padStart(3, '0') + '</span>' + esc(m.name || '') + '</span><span class="mono muted">' + esc(fmtF(m.freq)) + (m.duplex === '+' || m.duplex === '-' ? ' ' + m.duplex + fmtF(m.offset) : '') + ' ' + esc(m.mode || '') + '</span></div>';
     const list = d.add.map((m) => item('+', 'var(--ok)', m)).concat(d.chg.map((m) => item('~', 'var(--warn)', m))).concat(d.del.map((m) => item('−', 'var(--bad)', m)))
+      .concat(st.cfgPending ? ['<div class="spread" style="padding:10px 16px;border-bottom:1px solid var(--line)"><span class="row"><span style="color:var(--warn);font-weight:700;width:18px">~</span>Configurações do rádio (' + st.cfgPending + ')</span><span class="muted">personalização</span></div>'] : [])
       .concat(st.dmrPending ? ['<div class="spread" style="padding:10px 16px;border-bottom:1px solid var(--line)"><span class="row"><span style="color:var(--warn);font-weight:700;width:18px">~</span>Codeplug editado e salvo</span><span class="muted">ainda não gravado no rádio</span></div>'] : [])
       .concat(extrasChanges().map((t) => '<div class="spread" style="padding:10px 16px;border-bottom:1px solid var(--line)"><span class="row"><span style="color:var(--warn);font-weight:700;width:18px">~</span>' + esc(t) + '</span><span class="muted">codeplug DMR</span></div>'));
     v.innerHTML = '<header style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">Etapa 4 de 4</span><h1>Revise antes de gravar</h1><p class="lead">' + (st.radio.backup_path ? 'O backup de hoje já está salvo. Dá para voltar ao estado anterior a qualquer momento.' : 'Uma cópia do que será gravado é salva antes do envio.') + '</p></header>' +
@@ -615,7 +621,7 @@
       const r = await syncToEngine();
       if (r.failed.length) throw new Error(r.failed.length + ' canais foram recusados pelo driver. Corrija os que estão em vermelho.');
       const up = await call('upload', { port });
-      await loadMemories(true); st.dmrPending = false;
+      await loadMemories(true); st.dmrPending = false; st.cfgPending = 0;
       st.busy = false; st.progress = null; render();
       modal('Gravação concluída', 'Os canais já estão no rádio. Uma cópia do que foi enviado ficou em:\n' + up.saved_copy, [{ label: 'OK', primary: true }]);
     } catch (e) {
@@ -684,6 +690,108 @@
       const ok = await modal(credit ? 'Faltam créditos ou cota' : 'A IA não respondeu', credit ? (st.settings.provider === 'claude' ? 'A chave foi salva, mas a conta da API ainda não tem créditos. Adicione créditos e teste de novo.' : 'A cota grátis deste provedor acabou por hoje ou exige créditos. Tente outro provedor grátis.\n\n' + msg) : msg, credit && st.settings.provider === 'claude' ? [{ label: 'Depois', value: false }, { label: 'Adicionar créditos', value: true, primary: true }] : [{ label: 'OK', primary: true }]);
       if (ok) rh.openBilling();
     }
+  }
+
+  // ------------------------------------------------------------ channel tools
+  // Bulk edits on the channel list. They only change the list on screen; the
+  // review step still shows every change before anything reaches the radio.
+  const RX_ONLY = [[87.5, 108, 'rádio FM'], [108, 137, 'aviação'], [156, 162.1, 'náutico'], [225, 400, 'aviação militar']];
+  async function channelTools() {
+    const f = st.radio.features;
+    const pw = (f.valid_power_levels || []);
+    const choice = await modal('Ferramentas para os canais', 'Escolha o que fazer com a lista. Nada vai para o rádio antes da revisão.', [
+      { label: 'Cancelar', value: null },
+      { label: 'Ordenar por frequência', value: 'sortf' },
+      { label: 'Ordenar por nome', value: 'sortn' },
+      { label: 'Juntar (tirar buracos)', value: 'pack' },
+      { label: 'Remover duplicados', value: 'dups' },
+      { label: 'Bloquear TX em aviação e náutico', value: 'rx' }
+    ].concat(pw.length > 1 ? [{ label: 'Mesma potência em todos', value: 'pow' }] : []).slice(1).concat([{ label: 'Cancelar', value: null }]), { stack: true });
+    if (!choice) return;
+    const used = st.working.filter((m) => !m.empty);
+    const lo = f.memory_bounds[0];
+    const place = (list) => { st.working = st.working.map((m, i) => list[i] ? Object.assign({}, list[i], { number: m.number }) : { number: m.number, empty: true }); };
+    let msg = '';
+    if (choice === 'sortf' || choice === 'sortn') {
+      const key = choice === 'sortf' ? (m) => parseFloat(m.freq) : (m) => (m.name || '').toLowerCase();
+      place(used.slice().sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0)));
+      msg = 'Canais reordenados a partir do ' + lo + '.';
+    } else if (choice === 'pack') { place(used); msg = 'Canais juntados a partir do ' + lo + '.'; }
+    else if (choice === 'dups') {
+      const seen = new Set(); let n = 0;
+      st.working = st.working.map((m) => { if (m.empty) return m; const k = [parseFloat(m.freq).toFixed(4), m.duplex, m.offset, m.tmode, m.rtone, m.ctone, m.dtcs, m.mode].join('|'); if (seen.has(k)) { n++; return { number: m.number, empty: true }; } seen.add(k); return m; });
+      msg = n ? n + ' canais repetidos removidos.' : 'Não há canais repetidos.';
+    } else if (choice === 'rx') {
+      if (!(f.valid_duplexes || []).includes('off')) return modal('Este rádio não tem a opção', 'O driver deste rádio não permite bloquear a transmissão por canal.', [{ label: 'OK', primary: true }]);
+      let n = 0;
+      st.working = st.working.map((m) => { if (m.empty) return m; const fr = parseFloat(m.freq); const hit = RX_ONLY.find((r) => fr >= r[0] && fr < r[1]); if (hit && m.duplex !== 'off') { n++; return Object.assign({}, m, { duplex: 'off', offset: '0.000000' }); } return m; });
+      msg = n ? n + ' canais de aviação ou náutico agora são só escuta.' : 'Todos já estavam como só escuta.';
+    } else if (choice === 'pow') {
+      const p2 = await modal('Potência para todos os canais', 'Canais só de escuta não são afetados na prática.', [{ label: 'Cancelar', value: null }].concat(pw.map((x) => ({ label: x, value: x }))));
+      if (!p2) return;
+      st.working = st.working.map((m) => m.empty ? m : Object.assign({}, m, { power: p2 }));
+      msg = 'Potência ' + p2 + ' em todos os canais.';
+    }
+    await validateRows(st.working.filter((m) => !m.empty)); render(); toast(msg);
+  }
+
+  // ------------------------------------------------------------ customize radio
+  const SEC_PT = { 'Basic Settings': 'Básico', 'Advanced Settings': 'Avançado', 'Other Settings': 'Outros', 'Work Mode Settings': 'Modo de trabalho', 'DTMF Settings': 'DTMF', 'DTMF Contacts': 'Contatos DTMF', 'Programmable keys': 'Teclas programáveis', 'Scan Lists': 'Listas de varredura', 'Unlock Settings': 'Desbloqueio de faixas', 'FM Radio': 'Rádio FM', 'Driver information': 'Informações do driver', 'Scan Settings': 'Varredura', 'Power Saver Settings': 'Economia de bateria', 'Miscellaneous Settings': 'Diversos', 'Switch/Knob Settings': 'Botões', 'Repeater Settings': 'Repetidora', 'Service Settings': 'Serviço', 'Display': 'Tela', 'Audio': 'Áudio', 'Keys': 'Teclas', 'Display Settings': 'Tela', 'VFO A Settings': 'VFO A', 'VFO B Settings': 'VFO B' };
+  const LBL_PT = [[/^beep|key ?beep|keytone|key tone/i, 'Bipe das teclas'], [/^squelch|sql/i, 'Squelch (silenciador)'], [/^vox$/i, 'VOX (transmissão por voz)'], [/vox level|vox sens/i, 'Sensibilidade do VOX'], [/vox delay/i, 'Atraso do VOX'], [/timeout timer|^tot/i, 'Tempo máximo de transmissão'], [/backlight|lamp|light/i, 'Luz da tela'], [/battery sav|power sav|^save$/i, 'Economia de bateria'], [/logo|power.?on message|welcome|boot/i, 'Mensagem ao ligar'], [/key ?lock|auto ?lock/i, 'Trava do teclado'], [/language|voice prompt|voice guide/i, 'Voz / idioma'], [/roger/i, 'Bipe de fim de fala (roger)'], [/dual watch|dual standby|^tdr/i, 'Escuta dupla'], [/scan mode|scan resume/i, 'Modo de varredura'], [/busy ?lock|bcl/i, 'Bloqueio de canal ocupado'], [/display mode|channel display/i, 'O que a tela mostra'], [/^step/i, 'Passo de frequência'], [/alarm/i, 'Alarme'], [/mic gain|mic sens/i, 'Ganho do microfone'], [/call channel/i, 'Canal de chamada'], [/^fm_?\d+$/i, 'Estação FM']];
+  function lblPt(it) { const hit = LBL_PT.find((x) => x[0].test(it.key) || x[0].test(it.label)); const n = (it.key.match(/(\d+)$/) || [])[1]; return hit ? hit[1] + (/^fm_?\d+$/i.test(it.key) && n ? ' ' + n : '') : it.label; }
+  async function vCustom(v) {
+    if (!st.radio) { go('connect'); return; }
+    if (!st.cfg) {
+      v.innerHTML = '<header><span class="eyebrow">Personalizar</span><h1>Configurações do rádio</h1><p class="lead">Lendo as configurações do arquivo do rádio…</p></header>';
+      try { st.cfg = await call('get_settings'); } catch (e) { st.cfg = { supported: false, reason: e.friendly || e.message }; }
+      st.cfgEdits = {}; st.cfgQ = '';
+      if (st.view !== 'custom') return;
+    }
+    const c = st.cfg;
+    const head = '<header class="spread" style="align-items:flex-end"><div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Personalizar · ' + esc(st.radio.label || '') + '</span><h1>Configurações do rádio</h1></div><div class="row"><button type="button" class="btn sm" data-go="channels">Voltar aos canais</button></div></header>';
+    if (!c.supported) {
+      v.innerHTML = head + '<section class="card"><h2>Não disponível para este rádio</h2><p class="muted">' + esc(c.reason || '') + '</p>' +
+        (st.radio.model === 'UV-K1' ? '<p class="muted">No UV-K1, o driver do CHIRP ainda só programa canais. Bipe, luz, squelch, mensagem ao ligar e as estações de FM mudam pelo menu do rádio (tecla MENU).</p>' : '') +
+        '</section><section class="card"><h2>O que dá para fazer pelo app</h2><p class="muted">Em "Ferramentas", na tela de canais: ordenar, juntar, remover repetidos, aplicar a mesma potência e bloquear a transmissão em aviação e náutico.</p></section>';
+      return;
+    }
+    const nEd = Object.keys(st.cfgEdits).length;
+    v.innerHTML = head + '<p class="lead">' + c.items.length + ' ajustes que o driver deste rádio permite mudar. As mudanças vão para o rádio junto com os canais, na etapa de revisão.</p>' +
+      '<section class="card" style="gap:10px"><div class="row" style="gap:10px;align-items:flex-end"><div style="display:flex;flex-direction:column;gap:6px;flex:1 1 260px"><label for="cq" class="muted" style="font-size:13px">Buscar ajuste</label><input id="cq" class="input" type="search" placeholder="squelch, luz, bipe, mensagem…" value="' + esc(st.cfgQ) + '"></div>' +
+      '<button type="button" class="btn primary" id="cfgApply"' + (nEd ? '' : ' disabled') + '>Aplicar ' + (nEd ? nEd + ' ' + (nEd === 1 ? 'mudança' : 'mudanças') : 'mudanças') + '</button></div></section><div id="cfgList" style="display:flex;flex-direction:column;gap:14px"></div>';
+    const draw = () => {
+      const q = st.cfgQ.trim().toLowerCase();
+      const groups = {};
+      c.items.forEach((it) => { const lab = lblPt(it); if (q && !(lab + ' ' + it.label + ' ' + it.key + ' ' + it.section).toLowerCase().includes(q)) return; (groups[it.section] = groups[it.section] || []).push(Object.assign({}, it, { lab })); });
+      $('#cfgList').innerHTML = Object.keys(groups).map((sec) => '<section class="card" style="padding:0;overflow:hidden"><div style="padding:12px 16px;border-bottom:1px solid var(--line)"><h2 style="margin:0;font-size:15px">' + esc(sec.split(' / ').map((x) => SEC_PT[x] || x).join(' / ')) + '</h2></div><div class="cfg-grid">' +
+        groups[sec].map((it) => { const id = 'cfg_' + it.key.replace(/\W/g, '_'); const val = it.key in st.cfgEdits ? st.cfgEdits[it.key] : it.value; const dis = it.readonly ? ' disabled' : ''; const ch = it.key in st.cfgEdits ? ' changed' : '';
+          let ctl;
+          if (it.type === 'bool') ctl = '<input type="checkbox" id="' + id + '" data-cfg="' + esc(it.key) + '"' + (val ? ' checked' : '') + dis + ' style="width:20px;height:20px;accent-color:var(--acc)">';
+          else if (it.type === 'list') ctl = '<select class="input" id="' + id + '" data-cfg="' + esc(it.key) + '"' + dis + '>' + it.options.map((o) => '<option' + (o === String(val) ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+          else if (it.type === 'int' || it.type === 'float') ctl = '<input class="input" type="number" id="' + id + '" data-cfg="' + esc(it.key) + '" value="' + esc(val) + '"' + (it.min !== undefined ? ' min="' + it.min + '"' : '') + (it.max !== undefined ? ' max="' + it.max + '"' : '') + (it.step ? ' step="' + it.step + '"' : it.type === 'float' ? ' step="any"' : '') + dis + '>';
+          else ctl = '<input class="input" type="text" id="' + id + '" data-cfg="' + esc(it.key) + '" value="' + esc(val) + '" maxlength="' + (it.maxlen || 64) + '"' + dis + '>';
+          return '<div class="cfg-item' + ch + '"><label for="' + id + '"><span>' + esc(it.lab) + '</span>' + (it.lab !== it.label ? '<span class="muted" style="font-size:11px;display:block">' + esc(it.label) + '</span>' : '') + '</label>' + ctl + '</div>'; }).join('') + '</div></section>').join('') ||
+        '<div class="card muted">Nenhum ajuste com esse nome.</div>';
+    };
+    draw();
+    $('#cq').addEventListener('input', (e) => { st.cfgQ = e.target.value; draw(); });
+    $('#cfgList').addEventListener('change', (e) => {
+      const k = e.target.getAttribute('data-cfg'); if (!k) return;
+      const it = c.items.find((x) => x.key === k); let val = it.type === 'bool' ? e.target.checked : it.type === 'int' ? parseInt(e.target.value, 10) : it.type === 'float' ? parseFloat(e.target.value) : e.target.value;
+      if (String(val) === String(it.value)) delete st.cfgEdits[k]; else st.cfgEdits[k] = val;
+      e.target.closest('.cfg-item').classList.toggle('changed', k in st.cfgEdits);
+      const n = Object.keys(st.cfgEdits).length; const b = $('#cfgApply'); b.disabled = !n; b.textContent = 'Aplicar ' + (n ? n + ' ' + (n === 1 ? 'mudança' : 'mudanças') : 'mudanças');
+    });
+    $('#cfgApply').onclick = async () => {
+      try {
+        const r = await call('set_settings', { changes: st.cfgEdits });
+        st.cfgPending += r.applied.length;
+        st.cfg = null;
+        if (r.failed.length) await modal('Alguns ajustes não foram aceitos', r.failed.map((f) => '• ' + f.key + ': ' + f.error).join('\n'), [{ label: 'OK', primary: true }]);
+        toast(r.applied.length + ' ajustes prontos. Eles vão para o rádio na etapa de revisão.');
+        render();
+      } catch (e) { modal('Não deu para aplicar', e.friendly || e.message, [{ label: 'OK', primary: true }]); }
+    };
   }
 
   // ------------------------------------------------------------ supported radios
@@ -788,7 +896,7 @@
           const steps = isWin
             ? 'O instalador da versão ' + esc(info.version) + ' foi aberto.\n\n1. Feche o RadioHub (botão abaixo).\n2. Siga os passos do instalador.\n3. O RadioHub abre sozinho no final.\n\nSeus backups, chaves e configurações continuam onde estão.'
             : 'O instalador da versão ' + esc(info.version) + ' foi aberto.\n\n1. Feche o RadioHub (botão abaixo).\n2. Na janela do instalador, arraste o RadioHub para a pasta Aplicativos e escolha Substituir.\n3. Abra o RadioHub de novo.\n\nSeus backups, chaves e configurações continuam onde estão.';
-          m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="ud"><h2 id="ud">Quase lá</h2><div class="muted" style="white-space:pre-line">' + steps + '</div><div class="muted mono" style="font-size:12px">' + esc(r.path) + '</div><div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-u="stay">Depois</button><button type="button" class="btn primary" data-u="quit">Fechar o RadioHub</button></div></div>';
+          m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="ud"><h2 id="ud">Quase lá</h2><div class="muted" style="white-space:pre-line;max-height:52vh;overflow:auto">' + steps + '</div><div class="muted mono" style="font-size:12px">' + esc(r.path) + '</div><div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-u="stay">Depois</button><button type="button" class="btn primary" data-u="quit">Fechar o RadioHub</button></div></div>';
           m.onclick = (ev) => { const b = ev.target.getAttribute('data-u'); if (b === 'quit') rh.quit(); if (b === 'stay') m.hidden = true; };
         } catch (err) {
           $('#updBtns').hidden = false; $('#updProg').hidden = true;
